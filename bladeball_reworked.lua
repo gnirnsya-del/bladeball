@@ -1,4 +1,5 @@
--- VOID | Blade Ball v2.2
+-- VOID | Blade Ball v2.3
+-- UI maintenance only; Roblox diagnostics and gameplay logic are unchanged.
 -- Original UI and cosmetic improvements; no third-party runtime code bundled.
 -- Readable client-side Luau. No downloads, webhooks, or external dependencies.
 -- Existing parry approach from the supplied repository is unverified in live games.
@@ -15,7 +16,7 @@ local playerGui = player:WaitForChild("PlayerGui")
 
 local old = playerGui:FindFirstChild("VOIDBladeBall")
 if old then old:Destroy() end
-local connections, cosmetics = {}, {}
+local connections, cosmetics, uiTweens = {}, {}, {}
 local running = true
 local config = {
     AutoParry = false, SpamParry = false, PingCompensate = true,
@@ -86,7 +87,8 @@ local function clampWindow()
     local marginY = math.min(half.Y + 8, v.Y / 2)
     x = math.clamp(x, marginX, v.X - marginX)
     y = math.clamp(y, marginY, v.Y - marginY)
-    main.Position = UDim2.new(pos.X.Scale, x-pos.X.Scale*v.X, pos.Y.Scale, y-pos.Y.Scale*v.Y)
+    local nextPosition = UDim2.new(pos.X.Scale, x-pos.X.Scale*v.X, pos.Y.Scale, y-pos.Y.Scale*v.Y)
+    if main.Position ~= nextPosition then main.Position = nextPosition end
 end
 local function resize()
     local camera = workspace.CurrentCamera
@@ -130,6 +132,9 @@ end)
 connect(UserInputService.InputEnded, function(input)
     if input == dragTouch then dragStart, dragTouch = nil, nil end
 end)
+connect(UserInputService.WindowFocusReleased, function()
+    dragStart, dragTouch = nil, nil
+end)
 connect(UserInputService.InputBegan, function(input, processed)
     if not processed and not UserInputService:GetFocusedTextBox() and input.KeyCode == Enum.KeyCode.RightShift then setVisible(not main.Visible) end
 end)
@@ -168,11 +173,12 @@ end
 local function toggle(page, title, key, onChange)
     local frame = row(page, title)
     local b = button(frame, "", UDim2.new(1, -72, 0, 6), UDim2.fromOffset(62, 26))
-    local animation
     local function paint()
         b.Text = config[key] and "ON" or "OFF"
+        local animation = uiTweens[b]
         if animation then animation:Cancel(); animation:Destroy() end
         animation = TweenService:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = config[key] and theme.accent or theme.sidebar})
+        uiTweens[b] = animation
         animation:Play()
     end
     connect(b.Activated, function()
@@ -199,7 +205,9 @@ local function slider(page, title, key, low, high, multiplier, onChange)
     local function set(x)
         if bar.AbsoluteSize.X <= 0 then return end
         local a = math.clamp((x-bar.AbsolutePosition.X)/bar.AbsoluteSize.X, 0, 1)
-        config[key] = math.round(low + (high-low)*a)/multiplier
+        local nextValue = math.round(low + (high-low)*a)/multiplier
+        if config[key] == nextValue then return end
+        config[key] = nextValue
         paint()
         if onChange then onChange() end
     end
@@ -211,6 +219,7 @@ local function slider(page, title, key, low, high, multiplier, onChange)
         if pressed and (input == pressed or (pressed.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)) then set(input.Position.X) end
     end)
     connect(UserInputService.InputEnded, function(input) if input == pressed then pressed = nil end end)
+    connect(UserInputService.WindowFocusReleased, function() pressed = nil end)
     paint()
     return paint
 end
@@ -523,6 +532,11 @@ local function cleanup(destroyGui)
         pcall(function() c:Disconnect() end)
     end
     table.clear(connections)
+    for _, animation in pairs(uiTweens) do
+        animation:Cancel()
+        animation:Destroy()
+    end
+    table.clear(uiTweens)
     clearCosmetics()
     ballHighlight:Destroy()
     if destroyGui then gui:Destroy() end
