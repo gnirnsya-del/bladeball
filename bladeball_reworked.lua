@@ -1,4 +1,5 @@
--- VOID | Blade Ball
+-- VOID | Blade Ball v2.1
+-- Original UI and cosmetic improvements; no third-party runtime code bundled.
 -- Readable client-side Luau. No downloads, webhooks, or external dependencies.
 -- Existing parry approach from the supplied repository is unverified in live games.
 -- Local blade cosmetics do not grant inventory items or change server data.
@@ -22,6 +23,7 @@ local config = {
     Accuracy = 0.92, SpamCount = 4, SpamDelay = 0.028, ParryCooldown = 0.22,
     BallHighlight = false, Skin = false, Glow = true, Trail = true,
     SkinColor = Color3.fromRGB(170, 91, 255),
+    GlowStrength = 1.2, TrailLifetime = 0.18,
 }
 local theme = {
     bg = Color3.fromRGB(15, 13, 21), sidebar = Color3.fromRGB(20, 16, 29),
@@ -71,11 +73,27 @@ local main = new("Frame", gui, {
 round(main, 12)
 new("UIStroke", main, {Color = theme.accent, Transparency = 0.4})
 local scale = new("UIScale", main, {Scale = 1})
+local function clampWindow()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local v = camera.ViewportSize
+    local half = main.AbsoluteSize / 2
+    local pos = main.Position
+    local x = pos.X.Scale * v.X + pos.X.Offset
+    local y = pos.Y.Scale * v.Y + pos.Y.Offset
+    local marginX = math.min(half.X + 8, v.X / 2)
+    local marginY = math.min(half.Y + 8, v.Y / 2)
+    x = math.clamp(x, marginX, v.X - marginX)
+    y = math.clamp(y, marginY, v.Y - marginY)
+    main.Position = UDim2.new(pos.X.Scale, x-pos.X.Scale*v.X, pos.Y.Scale, y-pos.Y.Scale*v.Y)
+end
 local function resize()
     local camera = workspace.CurrentCamera
     if camera then
         local v = camera.ViewportSize
-        scale.Scale = math.min(1, math.max(0.2, math.min((v.X - 24)/560, (v.Y - 36)/390)))
+        local nextScale = math.min(1, math.max(0.2, math.min((v.X - 24)/560, (v.Y - 36)/390)))
+        if scale.Scale ~= nextScale then scale.Scale = nextScale end
+        clampWindow()
     end
 end
 resize()
@@ -91,6 +109,7 @@ reopen.Visible = false
 local function setVisible(value)
     main.Visible = value
     reopen.Visible = not value
+    if value then resize() end
 end
 connect(hide.Activated, function() setVisible(false) end)
 connect(reopen.Activated, function() setVisible(true) end)
@@ -101,16 +120,17 @@ connect(header.InputBegan, function(input)
     end
 end)
 connect(UserInputService.InputChanged, function(input)
-    if dragStart and (input.UserInputType == Enum.UserInputType.MouseMovement or input == dragTouch) then
+    if dragStart and dragTouch and (input == dragTouch or (dragTouch.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)) then
         local delta = input.Position - dragStart
         main.Position = UDim2.new(dragPosition.X.Scale, dragPosition.X.Offset + delta.X, dragPosition.Y.Scale, dragPosition.Y.Offset + delta.Y)
+        clampWindow()
     end
 end)
 connect(UserInputService.InputEnded, function(input)
     if input == dragTouch then dragStart, dragTouch = nil, nil end
 end)
 connect(UserInputService.InputBegan, function(input, processed)
-    if not processed and input.KeyCode == Enum.KeyCode.RightShift then setVisible(not main.Visible) end
+    if not processed and not UserInputService:GetFocusedTextBox() and input.KeyCode == Enum.KeyCode.RightShift then setVisible(not main.Visible) end
 end)
 
 local side = new("Frame", main, {Position = UDim2.fromOffset(0, 50), Size = UDim2.new(0, 126, 1, -50), BackgroundColor3 = theme.sidebar, BorderSizePixel = 0})
@@ -158,7 +178,7 @@ local function toggle(page, title, key, onChange)
     end)
     paint()
 end
-local function slider(page, title, key, low, high, multiplier)
+local function slider(page, title, key, low, high, multiplier, onChange)
     multiplier = multiplier or 1
     local frame = row(page, "", 56)
     local label = text(frame, "", 13, UDim2.fromOffset(12, 0), UDim2.new(1, -24, 0, 24))
@@ -176,13 +196,14 @@ local function slider(page, title, key, low, high, multiplier)
         local a = math.clamp((x-bar.AbsolutePosition.X)/bar.AbsoluteSize.X, 0, 1)
         config[key] = math.round(low + (high-low)*a)/multiplier
         paint()
+        if onChange then onChange() end
     end
     local pressed
     connect(bar.InputBegan, function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then pressed = input; set(input.Position.X) end
     end)
     connect(UserInputService.InputChanged, function(input)
-        if pressed and (input == pressed or input.UserInputType == Enum.UserInputType.MouseMovement) then set(input.Position.X) end
+        if pressed and (input == pressed or (pressed.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)) then set(input.Position.X) end
     end)
     connect(UserInputService.InputEnded, function(input) if input == pressed then pressed = nil end end)
     paint()
@@ -228,7 +249,10 @@ line(settings, "No external downloads or inventory changes")
 local currentBlade, cosmeticSignature
 local skinStatus = line(skins, "Equip a blade to preview a skin")
 local function clearCosmetics()
-    for _, obj in ipairs(cosmetics) do obj:Destroy() end
+    for i = #cosmetics, 1, -1 do
+        local obj = cosmetics[i]
+        pcall(function() obj:Destroy() end)
+    end
     table.clear(cosmetics)
     currentBlade, cosmeticSignature = nil, nil
 end
@@ -262,29 +286,38 @@ local function updateCosmetics()
     end
     local blade = findBlade()
     if not blade then clearCosmetics(); skinStatus.Text = "Skin: no supported equipped blade"; return end
-    local signature = tostring(config.SkinColor) .. tostring(config.Glow) .. tostring(config.Trail)
-    if currentBlade == blade and cosmeticSignature == signature then return end
+    local signature = table.concat({tostring(config.SkinColor), tostring(config.Glow), tostring(config.Trail), tostring(config.GlowStrength), tostring(config.TrailLifetime)}, ":")
+    if currentBlade == blade and cosmeticSignature == signature then
+        local intact = true
+        for _, obj in ipairs(cosmetics) do
+            if not obj.Parent then intact = false; break end
+        end
+        if intact and #cosmetics > 0 then return end
+    end
     clearCosmetics()
     currentBlade, cosmeticSignature = blade, signature
     local c = config.SkinColor
     cosmetic("Highlight", blade, {Adornee = blade, FillColor = c, OutlineColor = c, FillTransparency = 0.35, OutlineTransparency = 0.1, DepthMode = Enum.HighlightDepthMode.Occluded})
-    if config.Glow then cosmetic("PointLight", blade, {Color = c, Brightness = 1.2, Range = 8, Shadows = false}) end
+    if config.Glow then cosmetic("PointLight", blade, {Color = c, Brightness = config.GlowStrength, Range = 8, Shadows = false}) end
     if config.Trail then
         local s = blade.Size
         local axis = s.Y >= s.X and s.Y >= s.Z and Vector3.new(0, s.Y/2, 0) or (s.X >= s.Z and Vector3.new(s.X/2, 0, 0) or Vector3.new(0, 0, s.Z/2))
         local a = cosmetic("Attachment", blade, {Position = -axis})
         local b = cosmetic("Attachment", blade, {Position = axis})
-        cosmetic("Trail", blade, {Attachment0 = a, Attachment1 = b, Color = ColorSequence.new(c), Lifetime = 0.18, LightEmission = 0.6, Transparency = NumberSequence.new(0.15, 1), FaceCamera = true})
+        cosmetic("Trail", blade, {Attachment0 = a, Attachment1 = b, Color = ColorSequence.new(c), Lifetime = config.TrailLifetime, LightEmission = 0.6, Transparency = NumberSequence.new(0.15, 1), FaceCamera = true})
     end
     skinStatus.Text = "Skin: local preview active"
 end
 toggle(skins, "Custom blade skin", "Skin", updateCosmetics)
 toggle(skins, "Blade glow", "Glow", updateCosmetics)
 toggle(skins, "Blade trail", "Trail", updateCosmetics)
+slider(skins, "Glow intensity %", "GlowStrength", 0, 300, 100, updateCosmetics)
+slider(skins, "Trail duration (ms)", "TrailLifetime", 50, 800, 1000, updateCosmetics)
 local palettes = {
     {"Amethyst", Color3.fromRGB(170, 91, 255)}, {"Crimson", Color3.fromRGB(255, 55, 80)},
     {"Frost", Color3.fromRGB(80, 210, 255)}, {"Emerald", Color3.fromRGB(64, 240, 145)},
     {"Gold", Color3.fromRGB(255, 195, 65)}, {"White", Color3.fromRGB(240, 240, 255)},
+    {"Rose", Color3.fromRGB(255, 120, 200)}, {"Ocean", Color3.fromRGB(55, 100, 255)},
 }
 for _, item in ipairs(palettes) do
     local f = row(skins, item[1])
@@ -461,7 +494,10 @@ local function cleanup(destroyGui)
     if not running then return end
     running = false
     config.AutoParry, config.SpamParry = false, false
-    for _, c in ipairs(connections) do c:Disconnect() end
+    for i = #connections, 1, -1 do
+        local c = connections[i]
+        pcall(function() c:Disconnect() end)
+    end
     table.clear(connections)
     clearCosmetics()
     ballHighlight:Destroy()
