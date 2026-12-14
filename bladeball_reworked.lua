@@ -1,4 +1,4 @@
--- VOID | Blade Ball v2.1
+-- VOID | Blade Ball v2.2
 -- Original UI and cosmetic improvements; no third-party runtime code bundled.
 -- Readable client-side Luau. No downloads, webhooks, or external dependencies.
 -- Existing parry approach from the supplied repository is unverified in live games.
@@ -71,7 +71,8 @@ local main = new("Frame", gui, {
     BorderSizePixel = 0, ClipsDescendants = true,
 })
 round(main, 12)
-new("UIStroke", main, {Color = theme.accent, Transparency = 0.4})
+local border = new("UIStroke", main, {Color = theme.accent, Transparency = 0.4})
+new("UIGradient", border, {Color = ColorSequence.new(theme.accent, Color3.fromRGB(91, 54, 153)), Rotation = 35})
 local scale = new("UIScale", main, {Scale = 1})
 local function clampWindow()
     local camera = workspace.CurrentCamera
@@ -167,9 +168,12 @@ end
 local function toggle(page, title, key, onChange)
     local frame = row(page, title)
     local b = button(frame, "", UDim2.new(1, -72, 0, 6), UDim2.fromOffset(62, 26))
+    local animation
     local function paint()
         b.Text = config[key] and "ON" or "OFF"
-        TweenService:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = config[key] and theme.accent or theme.sidebar}):Play()
+        if animation then animation:Cancel(); animation:Destroy() end
+        animation = TweenService:Create(b, TweenInfo.new(0.15), {BackgroundColor3 = config[key] and theme.accent or theme.sidebar})
+        animation:Play()
     end
     connect(b.Activated, function()
         config[key] = not config[key]
@@ -177,6 +181,7 @@ local function toggle(page, title, key, onChange)
         if onChange then onChange() end
     end)
     paint()
+    return paint
 end
 local function slider(page, title, key, low, high, multiplier, onChange)
     multiplier = multiplier or 1
@@ -207,6 +212,7 @@ local function slider(page, title, key, low, high, multiplier, onChange)
     end)
     connect(UserInputService.InputEnded, function(input) if input == pressed then pressed = nil end end)
     paint()
+    return paint
 end
 local home = addTab("Overview")
 local combat = addTab("Combat")
@@ -308,11 +314,24 @@ local function updateCosmetics()
     end
     skinStatus.Text = "Skin: local preview active"
 end
-toggle(skins, "Custom blade skin", "Skin", updateCosmetics)
-toggle(skins, "Blade glow", "Glow", updateCosmetics)
-toggle(skins, "Blade trail", "Trail", updateCosmetics)
-slider(skins, "Glow intensity %", "GlowStrength", 0, 300, 100, updateCosmetics)
-slider(skins, "Trail duration (ms)", "TrailLifetime", 50, 800, 1000, updateCosmetics)
+local paintSkin = toggle(skins, "Custom blade skin", "Skin", updateCosmetics)
+local paintGlow = toggle(skins, "Blade glow", "Glow", updateCosmetics)
+local paintTrail = toggle(skins, "Blade trail", "Trail", updateCosmetics)
+local paintStrength = slider(skins, "Glow intensity %", "GlowStrength", 0, 300, 100, updateCosmetics)
+local paintLifetime = slider(skins, "Trail duration (ms)", "TrailLifetime", 50, 800, 1000, updateCosmetics)
+local colorPreview = line(skins, "Selected color: Amethyst")
+colorPreview.TextColor3 = config.SkinColor
+local resetRow = row(skins, "Restore cosmetic defaults")
+local reset = button(resetRow, "Reset", UDim2.new(1, -78, 0, 6), UDim2.fromOffset(68, 26))
+connect(reset.Activated, function()
+    config.Skin, config.Glow, config.Trail = false, true, true
+    config.GlowStrength, config.TrailLifetime = 1.2, 0.18
+    config.SkinColor = Color3.fromRGB(170, 91, 255)
+    colorPreview.Text = "Selected color: Amethyst"
+    colorPreview.TextColor3 = config.SkinColor
+    paintSkin(); paintGlow(); paintTrail(); paintStrength(); paintLifetime()
+    updateCosmetics()
+end)
 local palettes = {
     {"Amethyst", Color3.fromRGB(170, 91, 255)}, {"Crimson", Color3.fromRGB(255, 55, 80)},
     {"Frost", Color3.fromRGB(80, 210, 255)}, {"Emerald", Color3.fromRGB(64, 240, 145)},
@@ -323,7 +342,12 @@ for _, item in ipairs(palettes) do
     local f = row(skins, item[1])
     local b = button(f, "Select", UDim2.new(1, -78, 0, 6), UDim2.fromOffset(68, 26))
     b.BackgroundColor3 = item[2]; b.TextColor3 = theme.bg
-    connect(b.Activated, function() config.SkinColor = item[2]; updateCosmetics() end)
+    connect(b.Activated, function()
+        config.SkinColor = item[2]
+        colorPreview.Text = "Selected color: " .. item[1]
+        colorPreview.TextColor3 = config.SkinColor
+        updateCosmetics()
+    end)
 end
 
 -- Ball observation and the supplied repository's original parry heuristics.
